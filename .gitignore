@@ -1,0 +1,15 @@
+# Gradle
+.gradle/
+build/
+
+# Local config（含本机 SDK 路径，不入库）
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Keystore
+*.jks
+*.keystore

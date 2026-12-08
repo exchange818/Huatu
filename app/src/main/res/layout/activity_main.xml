@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#FFFFFFFF">
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none"
+        android:background="#FFECEFF1">
+
+        <LinearLayout
+            android:id="@+id/toolbar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="6dp">
+
+            <Button android:id="@+id/btnBrush" style="@style/ToolButton" android:text="画笔" />
+            <Button android:id="@+id/btnRect" style="@style/ToolButton" android:text="矩形" />
+            <Button android:id="@+id/btnOval" style="@style/ToolButton" android:text="圆形" />
+            <Button android:id="@+id/btnArrow" style="@style/ToolButton" android:text="箭头" />
+            <Button android:id="@+id/btnText" style="@style/ToolButton" android:text="文字" />
+            <Button android:id="@+id/btnColor" style="@style/ToolButton" android:text="颜色" />
+            <Button android:id="@+id/btnCopy" style="@style/ToolButton" android:text="复制" />
+            <Button android:id="@+id/btnDelete" style="@style/ToolButton" android:text="删除" />
+            <Button android:id="@+id/btnUndo" style="@style/ToolButton" android:text="撤销" />
+            <Button android:id="@+id/btnRedo" style="@style/ToolButton" android:text="重做" />
+            <Button android:id="@+id/btnAlbum" style="@style/ToolButton" android:text="相册" />
+            <Button android:id="@+id/btnSave" style="@style/ToolButton" android:text="保存" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <com.huatu.app.ZoomableContainer
+        android:id="@+id/editorContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#FFFFFFFF">
+
+        <ja.burhanrashid52.photoeditor.PhotoEditorView
+            android:id="@+id/photoEditorView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </com.huatu.app.ZoomableContainer>
+</LinearLayout>
