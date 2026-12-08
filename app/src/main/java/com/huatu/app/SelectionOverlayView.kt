@@ -20,8 +20,9 @@ import kotlin.math.sin
  * 框选 / 形状绘制覆盖层，悬浮在 PhotoEditorView 之上。
  *
  * - MOSAIC / REGION_COPY / CROP：拖拽出矩形区域，回调 RectF。
- * - SHAPE：拖拽定义矩形 / 椭圆 / 直线 / 箭头的起止点，回调起止 PointF；
- *   抬手后由 Activity 生成 [ShapeObjectView]。
+ * - SHAPE：拖拽定义直线 / 矩形 / 椭圆 / 箭头的起止点；按压落下点为起点，抬手离开点
+ *   为终点，回调两个原始 PointF（方向不被归一化翻转）；抬手后由 Activity 生成
+ *   [ShapeObjectView]。
  *
  * 库本身不提供矩形选区手势与可编辑形状对象，本覆盖层只在对应模式下消费触摸事件。
  */
@@ -48,8 +49,10 @@ class SelectionOverlayView @JvmOverloads constructor(
     var onShapeDrawn: ((PointF, PointF) -> Unit)? = null
 
     private val selection = RectF()
-    private var startX = 0f
-    private var startY = 0f
+    private var rawStartX = 0f
+    private var rawStartY = 0f
+    private var rawEndX = 0f
+    private var rawEndY = 0f
     private var dragging = false
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -73,33 +76,41 @@ class SelectionOverlayView @JvmOverloads constructor(
         if (mode == Mode.NONE) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                startX = event.x
-                startY = event.y
-                selection.set(startX, startY, startX, startY)
+                rawStartX = event.x
+                rawStartY = event.y
+                rawEndX = event.x
+                rawEndY = event.y
+                selection.set(rawStartX, rawStartY, rawStartX, rawStartY)
                 dragging = true
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!dragging) return true
+                rawEndX = event.x
+                rawEndY = event.y
                 selection.set(
-                    minOf(startX, event.x),
-                    minOf(startY, event.y),
-                    maxOf(startX, event.x),
-                    maxOf(startY, event.y)
+                    minOf(rawStartX, rawEndX),
+                    minOf(rawStartY, rawEndY),
+                    maxOf(rawStartX, rawEndX),
+                    maxOf(rawStartY, rawEndY)
                 )
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 dragging = false
-                if (selection.width() >= MIN_SIZE && selection.height() >= MIN_SIZE) {
-                    when (mode) {
-                        Mode.SHAPE -> onShapeDrawn?.invoke(
-                            PointF(startX, startY),
-                            PointF(event.x, event.y)
-                        )
-                        else -> onRegionSelected?.invoke(RectF(selection))
+                when (mode) {
+                    Mode.SHAPE -> {
+                        val len = hypot(rawEndX - rawStartX, rawEndY - rawStartY)
+                        if (len >= MIN_SIZE) {
+                            onShapeDrawn?.invoke(PointF(rawStartX, rawStartY), PointF(rawEndX, rawEndY))
+                        }
+                    }
+                    else -> {
+                        if (selection.width() >= MIN_SIZE && selection.height() >= MIN_SIZE) {
+                            onRegionSelected?.invoke(RectF(selection))
+                        }
                     }
                 }
                 selection.setEmpty()
@@ -129,25 +140,27 @@ class SelectionOverlayView @JvmOverloads constructor(
     }
 
     private fun drawPreview(canvas: Canvas) {
-        val sx = selection.left
-        val sy = selection.top
-        val ex = selection.right
-        val ey = selection.bottom
         when (previewType) {
             ShapeObjectView.Type.RECT -> canvas.drawRect(selection, previewPaint)
             ShapeObjectView.Type.OVAL -> canvas.drawOval(selection, previewPaint)
-            ShapeObjectView.Type.LINE -> canvas.drawLine(sx, sy, ex, ey, previewPaint)
+            ShapeObjectView.Type.LINE ->
+                canvas.drawLine(rawStartX, rawStartY, rawEndX, rawEndY, previewPaint)
             ShapeObjectView.Type.ARROW -> {
-                canvas.drawLine(sx, sy, ex, ey, previewPaint)
-                val len = hypot(ex - sx, ey - sy)
-                val headLen = min(40f, len * 0.25f + 14f)
-                val angle = atan2(ey - sy, ex - sx)
-                val a1 = angle - Math.PI.toFloat() / 7f
-                val a2 = angle + Math.PI.toFloat() / 7f
-                canvas.drawLine(ex, ey, ex - headLen * cos(a1), ey - headLen * sin(a1), previewPaint)
-                canvas.drawLine(ex, ey, ex - headLen * cos(a2), ey - headLen * sin(a2), previewPaint)
+                canvas.drawLine(rawStartX, rawStartY, rawEndX, rawEndY, previewPaint)
+                drawArrowHead(canvas, rawStartX, rawStartY, rawEndX, rawEndY)
             }
         }
+    }
+
+    private fun drawArrowHead(canvas: Canvas, sx: Float, sy: Float, ex: Float, ey: Float) {
+        val len = hypot(ex - sx, ey - sy)
+        if (len < 1f) return
+        val headLen = min(40f, len * 0.25f + 14f)
+        val angle = atan2(ey - sy, ex - sx)
+        val a1 = angle - Math.PI.toFloat() / 7f
+        val a2 = angle + Math.PI.toFloat() / 7f
+        canvas.drawLine(ex, ey, ex - headLen * cos(a1), ey - headLen * sin(a1), previewPaint)
+        canvas.drawLine(ex, ey, ex - headLen * cos(a2), ey - headLen * sin(a2), previewPaint)
     }
 
     companion object {

@@ -24,15 +24,18 @@ import kotlin.math.sin
  * 独立 View 加入 [ja.burhanrashid52.photoeditor.PhotoEditorView] 内，因此会进入
  * 库的导出位图。支持点选高亮、单指拖动；删除由 Activity 从自研栈移除。
  *
+ * 持有的可编辑属性：颜色 / 线宽 / 线型（实线 / 虚线）/ 换向（箭头头端）。
  * 坐标基准：起止点均为 PhotoEditorView 局部坐标；视图边界 = 几何包围盒 + 触点容差。
  */
 class ShapeObjectView(
     context: Context,
     val type: Type,
-    val color: Int,
-    val stroke: Float,
+    color: Int,
+    stroke: Float,
     start: PointF,
-    end: PointF
+    end: PointF,
+    dashed: Boolean = false,
+    reversed: Boolean = false
 ) : View(context) {
 
     enum class Type { RECT, OVAL, ARROW, LINE }
@@ -42,6 +45,33 @@ class ShapeObjectView(
             field = value
             invalidate()
         }
+
+    /** 当前颜色（可在选项栏修改） */
+    var shapeColor: Int = color
+        set(value) {
+            field = value
+            geometryPaint.color = value
+            invalidate()
+        }
+
+    /** 当前线宽 px */
+    var lineWidth: Float = stroke
+        set(value) {
+            field = value
+            geometryPaint.strokeWidth = value
+            invalidate()
+        }
+
+    /** 实线 / 虚线 */
+    var dashed: Boolean = dashed
+        set(value) {
+            field = value
+            applyDash()
+            invalidate()
+        }
+
+    /** 箭头换向：true 时箭头头在起点（按压点），false 时在终点（抬手点） */
+    var reversed: Boolean = reversed
 
     var onTap: (() -> Unit)? = null
 
@@ -60,8 +90,8 @@ class ShapeObjectView(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+    private val borderPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = Color.WHITE
         style = Paint.Style.STROKE
         strokeWidth = 2f
         pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
@@ -70,6 +100,7 @@ class ShapeObjectView(
     init {
         geometryPaint.color = color
         geometryPaint.strokeWidth = stroke
+        applyDash()
         val bounds = computeBounds()
         layoutParams = RelativeLayout.LayoutParams(
             bounds.width().toInt().coerceAtLeast(1),
@@ -78,6 +109,23 @@ class ShapeObjectView(
             leftMargin = bounds.left.toInt()
             topMargin = bounds.top.toInt()
         }
+    }
+
+    private fun applyDash() {
+        geometryPaint.pathEffect = if (dashed) {
+            DashPathEffect(floatArrayOf(18f, 12f), 0f)
+        } else {
+            null
+        }
+    }
+
+    /** 选项栏批量改属性（颜色 / 线宽 / 线型 / 换向），并刷新绘制 */
+    fun applyStyle(color: Int, stroke: Float, dashed: Boolean, reversed: Boolean) {
+        this.shapeColor = color
+        this.lineWidth = stroke
+        this.dashed = dashed
+        this.reversed = reversed
+        invalidate()
     }
 
     private fun computeBounds(): RectF {
@@ -131,7 +179,12 @@ class ShapeObjectView(
             Type.LINE -> canvas.drawLine(sx, sy, ex, ey, geometryPaint)
             Type.ARROW -> {
                 canvas.drawLine(sx, sy, ex, ey, geometryPaint)
-                drawArrowHead(canvas, sx, sy, ex, ey)
+                // 换向决定箭头头落在哪一端
+                val headX = if (reversed) sx else ex
+                val headY = if (reversed) sy else ey
+                val tailX = if (reversed) ex else sx
+                val tailY = if (reversed) ey else sy
+                drawArrowHead(canvas, tailX, tailY, headX, headY)
             }
         }
 

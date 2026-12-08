@@ -49,17 +49,21 @@ import java.io.FileOutputStream
 import java.util.ArrayDeque
 
 /**
- * 画图 v0.3：基于 PhotoEditor 3.1.1 的原生标注应用。
+ * 画图 v0.4：基于 PhotoEditor 3.1.1 的原生标注应用。
  *
  * 工具条（8 列网格，自动多行）：画笔 / 直线 / 矩形 / 圆形 / 箭头 / 文字 / 颜色 / 贴纸 /
  * 马赛克 / 选区 / 裁剪 / 翻H / 翻V / 复制 / 删除 / 撤销 / 重做 / 底色 / 相册 / 分享 / 保存。
  *
+ * 工具选项栏：选中 画笔 / 直线 / 矩形 / 圆形 / 箭头 时，在主工具条下方弹出，提供
+ * 颜色、线型（实线 / 虚线，仅自研形状）、线条粗细（细 / 中 / 粗）；选中形状后回显
+ * 其属性并可改。
+ *
  * 自研对象层：
  *  - 直线 / 矩形 / 椭圆 / 箭头由 [ShapeObjectView] 作为独立 View 加入 PhotoEditorView，
- *    可点选、拖动、删除，进自研撤销 / 重做栈；
- *  - 画笔自由手绘仍走库共享 DrawingView（残留限制：不可逐个选中 / 移动 / 删除）；
+ *    可点选、拖动、删除、改属性，进自研撤销 / 重做栈；
+ *  - 画笔自由手绘仍走库共享 DrawingView（残留限制：不可逐个选中 / 移动 / 删除、不支持虚线）；
  *  - 马赛克 / 选区复制 / 裁剪由 [SelectionOverlayView] 框选后映射回源位图处理；
- *  - 容器整图平移 / 双指缩放避让已选中对象的手势。
+ *  - 容器整图平移 / 双指缩放避让所有库对象与自研形状的手势。
  */
 class MainActivity : AppCompatActivity() {
 
@@ -67,6 +71,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var photoEditor: PhotoEditor
     private lateinit var overlay: SelectionOverlayView
     private lateinit var container: ZoomableContainer
+
+    private lateinit var optionBar: LinearLayout
+    private lateinit var optColorRow: LinearLayout
+    private lateinit var optStyleRow: LinearLayout
 
     private lateinit var btnBrush: Button
     private lateinit var btnLine: Button
@@ -101,7 +109,16 @@ class MainActivity : AppCompatActivity() {
         0xFF6A1B9A.toInt(), // 紫
         0xFFFFFFFF.toInt()  // 白
     )
-    private var colorIndex = 0
+
+    // ---- 工具选项栏状态（随工具切换保留默认值） ----
+    private var optColorIndex = 0
+    private var optDashed = false
+    private var optWidthIdx = 1
+    private var optReversed = false
+
+    /** 线条粗细三档：细 / 中 / 粗（px） */
+    private val widths = intArrayOf(4, 10, 20)
+    private val widthNames = arrayOf("细", "中", "粗")
 
     private enum class Tool {
         BRUSH, LINE, RECT, OVAL, ARROW, TEXT, MOSAIC, REGION_COPY, CROP
@@ -156,6 +173,9 @@ class MainActivity : AppCompatActivity() {
         photoEditorView = findViewById(R.id.photoEditorView)
         overlay = findViewById(R.id.selectionOverlay)
         container = findViewById(R.id.editorContainer)
+        optionBar = findViewById(R.id.optionBar)
+        optColorRow = findViewById(R.id.optColorRow)
+        optStyleRow = findViewById(R.id.optStyleRow)
 
         photoEditor = PhotoEditor.Builder(this, photoEditorView)
             .setPinchTextScalable(true)
@@ -168,6 +188,7 @@ class MainActivity : AppCompatActivity() {
         styleButtons()
         initBlankCanvas(Color.WHITE)
         applyBrushShape()
+        refreshOptionBar()
         updateUndoRedo()
     }
 
@@ -252,37 +273,45 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectTool(tool: Tool) {
         activeTool = tool
+        shapeObjects.forEach { it.isSelectedShape = false }
+        selectedShape = null
         refreshToolHighlight()
         when (tool) {
             Tool.TEXT -> {
                 overlay.mode = SelectionOverlayView.Mode.NONE
                 photoEditor.setBrushDrawingMode(false)
+                refreshOptionBar()
                 showTextDialog(null, "", currentColor())
             }
             Tool.MOSAIC -> {
                 photoEditor.setBrushDrawingMode(false)
                 overlay.mode = SelectionOverlayView.Mode.MOSAIC
                 overlay.onRegionSelected = { applyMosaic(it) }
+                refreshOptionBar()
             }
             Tool.REGION_COPY -> {
                 photoEditor.setBrushDrawingMode(false)
                 overlay.mode = SelectionOverlayView.Mode.REGION_COPY
                 overlay.onRegionSelected = { applyRegionCopy(it) }
+                refreshOptionBar()
             }
             Tool.CROP -> {
                 photoEditor.setBrushDrawingMode(false)
                 overlay.mode = SelectionOverlayView.Mode.CROP
                 overlay.onRegionSelected = { applyCrop(it) }
+                refreshOptionBar()
             }
             Tool.LINE, Tool.RECT, Tool.OVAL, Tool.ARROW -> {
                 photoEditor.setBrushDrawingMode(false)
                 overlay.mode = SelectionOverlayView.Mode.SHAPE
                 overlay.previewType = shapeTypeOf(tool)
                 overlay.onShapeDrawn = { start, end -> addShape(tool, start, end) }
+                refreshOptionBar()
             }
             Tool.BRUSH -> {
                 overlay.mode = SelectionOverlayView.Mode.NONE
                 applyBrushShape()
+                refreshOptionBar()
             }
         }
     }
@@ -292,7 +321,7 @@ class MainActivity : AppCompatActivity() {
         photoEditor.setBrushDrawingMode(true)
         val builder = ShapeBuilder()
             .withShapeColor(currentColor())
-            .withShapeSize(BRUSH_SIZE)
+            .withShapeSize(widths[optWidthIdx].toFloat())
             .withShapeType(ShapeType.Brush)
         photoEditor.setShape(builder)
     }
@@ -305,7 +334,7 @@ class MainActivity : AppCompatActivity() {
         else -> ShapeObjectView.Type.LINE
     }
 
-    private fun currentColor() = palette[colorIndex]
+    private fun currentColor() = palette[optColorIndex]
 
     private fun refreshToolHighlight() {
         val active = mapOf(
@@ -324,6 +353,97 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ===================== 工具选项栏 =====================
+
+    /** 选项栏可见的工具（画笔 + 四类自研形状） */
+    private fun optionBarVisible(): Boolean = when (activeTool) {
+        Tool.BRUSH, Tool.LINE, Tool.RECT, Tool.OVAL, Tool.ARROW -> true
+        else -> selectedShape != null
+    }
+
+    /** 选中形状后用其属性回填选项栏 */
+    private fun syncOptionFromShape(shape: ShapeObjectView) {
+        palette.forEachIndexed { i, c -> if (c == shape.shapeColor) optColorIndex = i }
+        optDashed = shape.dashed
+        widths.forEachIndexed { i, w -> if (w == shape.lineWidth.toInt()) optWidthIdx = i }
+        optReversed = shape.reversed
+    }
+
+    private fun refreshOptionBar() {
+        optionBar.visibility = if (optionBarVisible()) View.VISIBLE else View.GONE
+        if (optionBar.visibility != View.VISIBLE) return
+        optColorRow.removeAllViews()
+        optStyleRow.removeAllViews()
+
+        // 颜色色板（复用 palette）
+        palette.forEachIndexed { i, col ->
+            val v = View(this).apply {
+                val lp = LinearLayout.LayoutParams(dp(30), dp(30))
+                lp.setMargins(dp(6), dp(4), dp(6), dp(4))
+                layoutParams = lp
+                background = swatchDrawable(col, i == optColorIndex)
+            }
+            v.setOnClickListener {
+                optColorIndex = i
+                onOptionChanged()
+                refreshOptionBar()
+            }
+            optColorRow.addView(v)
+        }
+
+        val isBrush = activeTool == Tool.BRUSH && selectedShape == null
+        val isArrow = selectedShape?.type == ShapeObjectView.Type.ARROW || activeTool == Tool.ARROW
+
+        // 线型：实线 / 虚线（仅自研形状；画笔库无 dash 能力，隐藏）
+        if (!isBrush) {
+            optStyleRow.addView(optionChip(if (optDashed) "虚线" else "实线", !optDashed) {
+                optDashed = false
+                onOptionChanged(); refreshOptionBar()
+            })
+            optStyleRow.addView(optionChip(if (optDashed) "实线" else "虚线", optDashed) {
+                optDashed = true
+                onOptionChanged(); refreshOptionBar()
+            })
+        }
+
+        // 粗细三档
+        widthNames.forEachIndexed { i, name ->
+            optStyleRow.addView(optionChip(name, i == optWidthIdx) {
+                optWidthIdx = i
+                onOptionChanged(); refreshOptionBar()
+            })
+        }
+
+        // 换向（仅箭头）
+        if (isArrow) {
+            optStyleRow.addView(optionChip(if (optReversed) "头端←" else "头端→", true) {
+                optReversed = !optReversed
+                onOptionChanged(); refreshOptionBar()
+            })
+        }
+    }
+
+    /** 选项变化后：优先改选中形状；否则作用于画笔 / 留存为新形状默认值 */
+    private fun onOptionChanged() {
+        val shape = selectedShape
+        if (shape != null) {
+            shape.applyStyle(currentColor(), widths[optWidthIdx].toFloat(), optDashed, optReversed)
+        } else if (activeTool == Tool.BRUSH) {
+            applyBrushShape()
+        }
+    }
+
+    private fun optionChip(label: String, active: Boolean, onClick: () -> Unit): Button {
+        val b = Button(this).apply {
+            text = label
+            textSize = 12f
+            minimumWidth = dp(48)
+            setOnClickListener { onClick() }
+        }
+        setChipBg(b, active)
+        return b
+    }
+
     // ===================== 自研形状对象层 =====================
 
     private fun addShape(tool: Tool, start: PointF, end: PointF) {
@@ -331,9 +451,11 @@ class MainActivity : AppCompatActivity() {
             this,
             shapeTypeOf(tool),
             currentColor(),
-            SHAPE_SIZE,
+            widths[optWidthIdx].toFloat(),
             start,
-            end
+            end,
+            optDashed,
+            optReversed
         )
         view.onTap = { selectShape(view) }
         photoEditorView.addView(view)
@@ -344,10 +466,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectShape(view: ShapeObjectView) {
-        // 清掉库内对象的选中态，避免两套选中并存
+        // 清掉库内对象的选中态，避免两套选中并存；不会清除自研选中态
         photoEditor.clearHelperBox()
         shapeObjects.forEach { it.isSelectedShape = it === view }
         selectedShape = view
+        syncOptionFromShape(view)
+        refreshOptionBar()
     }
 
     private fun removeShape(view: ShapeObjectView, pushRedo: Boolean) {
@@ -355,6 +479,7 @@ class MainActivity : AppCompatActivity() {
         photoEditorView.removeView(view)
         if (pushRedo) shapeRedo.addLast(view)
         if (selectedShape === view) selectedShape = null
+        refreshOptionBar()
         updateUndoRedo()
     }
 
@@ -367,6 +492,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             photoEditor.undo()
         }
+        refreshOptionBar()
         updateUndoRedo()
     }
 
@@ -378,28 +504,29 @@ class MainActivity : AppCompatActivity() {
         } else {
             photoEditor.redo()
         }
+        refreshOptionBar()
         updateUndoRedo()
     }
 
-    /** 容器双指手势命中检测：落在已选中对象上时不拦截，把手势交给对象 */
+    /**
+     * 容器双指手势命中检测：遍历所有库对象视图（文字 / 贴纸 / 表情）与自研形状，
+     * 落在任一对象上都不拦截，把手势交给对象自身；空白区域才走容器整图缩放。
+     */
     private fun hitTestObject(rawX: Int, rawY: Int): Boolean {
-        selectedView()?.let { if (viewContainsPoint(it, rawX, rawY)) return true }
+        libraryViews().forEach { if (viewContainsPoint(it, rawX, rawY)) return true }
         shapeObjects.forEach { if (viewContainsPoint(it, rawX, rawY)) return true }
         return false
     }
 
     private fun viewContainsPoint(v: View, x: Int, y: Int): Boolean {
+        if (v.width == 0 || v.height == 0) return false
         val loc = IntArray(2)
         v.getLocationOnScreen(loc)
         return x >= loc[0] && x <= loc[0] + v.width && y >= loc[1] && y <= loc[1] + v.height
     }
 
-    // ===================== 文字标注（加粗 / 斜体 / 下划线 / 对齐 / 字号 / 字体族） =====================
+    // ===================== 文字标注（颜色 / 加粗 / 字号） =====================
 
-    private val fontFamilies = arrayOf(Typeface.DEFAULT, Typeface.SERIF, Typeface.MONOSPACE)
-    private val fontNames = arrayOf("默认", "衬线", "等宽")
-    private val alignGravity = intArrayOf(Gravity.START, Gravity.CENTER, Gravity.END)
-    private val alignNames = arrayOf("左", "中", "右")
     private val textSizes = intArrayOf(24, 32, 40, 48)
 
     private fun showTextDialog(editView: View?, preset: String, presetColor: Int) {
@@ -411,14 +538,16 @@ class MainActivity : AppCompatActivity() {
             setText(preset)
             hint = "输入文字"
             textSize = 18f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minHeight = dp(120)
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setSingleLine(false)
         }
 
         // 读取已有文字样式（编辑场景）
         var bold = false
-        var italic = false
-        var underline = false
-        var alignIdx = 1
-        var fontIdx = 0
         var sizeIdx = 1
         var color = presetColor
         if (editView != null) {
@@ -426,18 +555,6 @@ class MainActivity : AppCompatActivity() {
             val tv = if (textId != 0) editView.findViewById<TextView>(textId) else null
             if (tv != null) {
                 bold = tv.typeface?.isBold == true
-                italic = tv.typeface?.isItalic == true
-                underline = tv.paint.isUnderlineText
-                alignIdx = when (tv.gravity and Gravity.HORIZONTAL_GRAVITY_MASK) {
-                    Gravity.START, Gravity.LEFT -> 0
-                    Gravity.END, Gravity.RIGHT -> 2
-                    else -> 1
-                }
-                fontIdx = when (tv.typeface) {
-                    Typeface.SERIF -> 1
-                    Typeface.MONOSPACE -> 2
-                    else -> 0
-                }
                 val spSize = (tv.textSize / resources.displayMetrics.scaledDensity).toInt()
                 sizeIdx = textSizes.indexOfFirst { it >= spSize }.let { if (it < 0) textSizes.lastIndex else it }
                 color = tv.currentTextColor
@@ -466,19 +583,13 @@ class MainActivity : AppCompatActivity() {
             swatches.add(v)
         }
 
-        val fontRow = chipRow(fontNames, fontIdx) { fontIdx = it }
         val styleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val bChip = styleChip("B", bold) { bold = it }
-        val iChip = styleChip("I", italic) { italic = it }
-        val uChip = styleChip("U", underline) { underline = it }
-        val alignRow = chipRow(alignNames, alignIdx) { alignIdx = it }
         val sizeRow = chipRow(textSizes.map { "${it}" }.toTypedArray(), sizeIdx) { sizeIdx = it }
-        styleRow.addView(bChip); styleRow.addView(iChip); styleRow.addView(uChip)
+        styleRow.addView(bChip)
 
         container.addView(et)
-        container.addView(fontRow)
         container.addView(styleRow)
-        container.addView(alignRow)
         container.addView(sizeRow)
         container.addView(swatchRow)
 
@@ -491,22 +602,8 @@ class MainActivity : AppCompatActivity() {
                 val style = TextStyleBuilder().apply {
                     withTextColor(color)
                     withTextSize(textSizes[sizeIdx].toFloat())
-                    withTextFont(fontFamilies[fontIdx])
-                    withGravity(alignGravity[alignIdx])
                 }
-                val typefaceStyle = when {
-                    bold && italic -> Typeface.BOLD_ITALIC
-                    bold -> Typeface.BOLD
-                    italic -> Typeface.ITALIC
-                    else -> Typeface.NORMAL
-                }
-                style.withTextStyle(typefaceStyle)
-                val flags = if (underline) {
-                    Paint.ANTI_ALIAS_FLAG or Paint.UNDERLINE_TEXT_FLAG
-                } else {
-                    Paint.ANTI_ALIAS_FLAG
-                }
-                style.withTextFlag(flags)
+                style.withTextStyle(if (bold) Typeface.BOLD else Typeface.NORMAL)
 
                 if (editView != null) {
                     photoEditor.editText(editView, text, style)
@@ -542,7 +639,7 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
-    /** 加粗 / 斜体 / 下划线这类可开关 chip */
+    /** 加粗这类可开关 chip */
     private fun styleChip(label: String, selected: Boolean, onToggle: (Boolean) -> Unit): Button {
         var on = selected
         return Button(this).apply {
@@ -585,13 +682,14 @@ class MainActivity : AppCompatActivity() {
                 val lp = LinearLayout.LayoutParams(dp(36), dp(36))
                 lp.setMargins(dp(6), 0, dp(6), 0)
                 layoutParams = lp
-                background = swatchDrawable(col, i == colorIndex)
+                background = swatchDrawable(col, i == optColorIndex)
             }
             v.setOnClickListener {
-                colorIndex = i
+                optColorIndex = i
                 swatches.forEachIndexed { j, sv ->
                     sv.background = swatchDrawable(palette[j], j == i)
                 }
+                onOptionChanged()
             }
             swatchRow.addView(v)
             swatches.add(v)
@@ -730,19 +828,35 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * 库未暴露“当前选中对象”的公开入口，这里通过反射读取内部 viewState.currentSelectedView。
-     * 内部类在 JVM 层仍是可反射访问的普通类。
      */
     private fun selectedView(): View? {
         return try {
-            val impl = photoEditor as Any
-            val stateField = impl.javaClass.declaredFields.first { it.name == "viewState" }
-            stateField.isAccessible = true
-            val state = stateField.get(impl)
+            val state = viewState()
             val curField = state.javaClass.declaredFields.first { it.name == "currentSelectedView" }
             curField.isAccessible = true
             curField.get(state) as? View
         } catch (e: Throwable) {
             null
+        }
+    }
+
+    /** 反射读取内部 viewState；addedViews 为库内全部图形视图（文字 / 贴纸 / 表情） */
+    private fun viewState(): Any {
+        val impl = photoEditor as Any
+        val stateField = impl.javaClass.declaredFields.first { it.name == "viewState" }
+        stateField.isAccessible = true
+        return stateField.get(impl)!!
+    }
+
+    private fun libraryViews(): List<View> {
+        return try {
+            val state = viewState()
+            val listField = state.javaClass.declaredFields.first { it.name == "addedViews" }
+            listField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            (listField.get(state) as? List<View>) ?: emptyList()
+        } catch (e: Throwable) {
+            emptyList()
         }
     }
 
@@ -1024,8 +1138,6 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     companion object {
-        private const val BRUSH_SIZE = 12f
-        private const val SHAPE_SIZE = 14f
         private const val TEXT_SIZE = 36f
     }
 }

@@ -43,6 +43,30 @@
         </GridLayout>
     </ScrollView>
 
+    <LinearLayout
+        android:id="@+id/optionBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#FFF5F5F5"
+        android:visibility="gone"
+        android:padding="6dp">
+
+        <LinearLayout
+            android:id="@+id/optColorRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical" />
+
+        <LinearLayout
+            android:id="@+id/optStyleRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical" />
+    </LinearLayout>
+
     <com.huatu.app.ZoomableContainer
         android:id="@+id/editorContainer"
         android:layout_width="match_parent"
