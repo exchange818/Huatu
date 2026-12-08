@@ -19,16 +19,25 @@
             android:padding="6dp">
 
             <Button android:id="@+id/btnBrush" style="@style/ToolButton" android:text="画笔" />
+            <Button android:id="@+id/btnLine" style="@style/ToolButton" android:text="直线" />
             <Button android:id="@+id/btnRect" style="@style/ToolButton" android:text="矩形" />
             <Button android:id="@+id/btnOval" style="@style/ToolButton" android:text="圆形" />
             <Button android:id="@+id/btnArrow" style="@style/ToolButton" android:text="箭头" />
             <Button android:id="@+id/btnText" style="@style/ToolButton" android:text="文字" />
             <Button android:id="@+id/btnColor" style="@style/ToolButton" android:text="颜色" />
+            <Button android:id="@+id/btnSticker" style="@style/ToolButton" android:text="贴纸" />
+            <Button android:id="@+id/btnMosaic" style="@style/ToolButton" android:text="马赛克" />
+            <Button android:id="@+id/btnRegionCopy" style="@style/ToolButton" android:text="选区复制" />
+            <Button android:id="@+id/btnCrop" style="@style/ToolButton" android:text="裁剪" />
+            <Button android:id="@+id/btnFlipH" style="@style/ToolButton" android:text="水平翻转" />
+            <Button android:id="@+id/btnFlipV" style="@style/ToolButton" android:text="垂直翻转" />
             <Button android:id="@+id/btnCopy" style="@style/ToolButton" android:text="复制" />
             <Button android:id="@+id/btnDelete" style="@style/ToolButton" android:text="删除" />
             <Button android:id="@+id/btnUndo" style="@style/ToolButton" android:text="撤销" />
             <Button android:id="@+id/btnRedo" style="@style/ToolButton" android:text="重做" />
+            <Button android:id="@+id/btnBg" style="@style/ToolButton" android:text="底色" />
             <Button android:id="@+id/btnAlbum" style="@style/ToolButton" android:text="相册" />
+            <Button android:id="@+id/btnShare" style="@style/ToolButton" android:text="分享" />
             <Button android:id="@+id/btnSave" style="@style/ToolButton" android:text="保存" />
         </LinearLayout>
     </HorizontalScrollView>
@@ -40,9 +49,20 @@
         android:layout_weight="1"
         android:background="#FFFFFFFF">
 
-        <ja.burhanrashid52.photoeditor.PhotoEditorView
-            android:id="@+id/photoEditorView"
+        <FrameLayout
+            android:id="@+id/contentContainer"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent">
+
+            <ja.burhanrashid52.photoeditor.PhotoEditorView
+                android:id="@+id/photoEditorView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <com.huatu.app.SelectionOverlayView
+                android:id="@+id/selectionOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </FrameLayout>
     </com.huatu.app.ZoomableContainer>
 </LinearLayout>
