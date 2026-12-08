@@ -11,6 +11,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -45,27 +46,27 @@ import ja.burhanrashid52.photoeditor.shape.ShapeBuilder
 import ja.burhanrashid52.photoeditor.shape.ShapeType
 import java.io.File
 import java.io.FileOutputStream
+import java.util.ArrayDeque
 
 /**
- * 画图 v0.2：基于 PhotoEditor 3.1.1 的原生标注应用。
+ * 画图 v0.3：基于 PhotoEditor 3.1.1 的原生标注应用。
  *
- * 工具条（顶部横向滚动）：画笔 / 直线 / 矩形 / 圆形 / 箭头 / 文字 / 颜色 / 贴纸 /
- * 马赛克 / 选区复制 / 裁剪 / 水平翻转 / 垂直翻转 / 复制 / 删除 / 撤销 / 重做 / 底色 / 相册 / 分享 / 保存。
+ * 工具条（8 列网格，自动多行）：画笔 / 直线 / 矩形 / 圆形 / 箭头 / 文字 / 颜色 / 贴纸 /
+ * 马赛克 / 选区 / 裁剪 / 翻H / 翻V / 复制 / 删除 / 撤销 / 重做 / 底色 / 相册 / 分享 / 保存。
  *
- * 库缺口的自研实现：
- *  - 马赛克 / 选区复制 / 裁剪：[SelectionOverlayView] 框选区域，再映射回源位图坐标处理；
- *  - 镜像翻转：对选中图片贴纸的 ImageView 做 scaleX / scaleY = -1；
- *  - 贴纸：直连库 addImage(Bitmap)，与“替换整张源图”的相册导入分开；
- *  - 选区复制：裁剪源位图区域后以 addImage 作为独立图层贴回；
- *  - 系统分享：渲染位图落缓存，经 FileProvider 走 ACTION_SEND；
- *  - 画布整体平移 / 双指缩放：自研 [ZoomableContainer]；
- *  - 相册导入 / 存相册 / 空白底色：本页自研流程。
+ * 自研对象层：
+ *  - 直线 / 矩形 / 椭圆 / 箭头由 [ShapeObjectView] 作为独立 View 加入 PhotoEditorView，
+ *    可点选、拖动、删除，进自研撤销 / 重做栈；
+ *  - 画笔自由手绘仍走库共享 DrawingView（残留限制：不可逐个选中 / 移动 / 删除）；
+ *  - 马赛克 / 选区复制 / 裁剪由 [SelectionOverlayView] 框选后映射回源位图处理；
+ *  - 容器整图平移 / 双指缩放避让已选中对象的手势。
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var photoEditorView: PhotoEditorView
     private lateinit var photoEditor: PhotoEditor
     private lateinit var overlay: SelectionOverlayView
+    private lateinit var container: ZoomableContainer
 
     private lateinit var btnBrush: Button
     private lateinit var btnLine: Button
@@ -107,6 +108,11 @@ class MainActivity : AppCompatActivity() {
     }
     private var activeTool = Tool.BRUSH
 
+    // ---- 自研形状对象层：当前栈 + 撤销 / 重做栈 ----
+    private val shapeObjects = mutableListOf<ShapeObjectView>()
+    private val shapeRedo = ArrayDeque<ShapeObjectView>()
+    private var selectedShape: ShapeObjectView? = null
+
     private var pendingBitmap: Bitmap? = null
     /** 相册选择结果目的地：true=作为贴纸贴入，false=替换整张源图 */
     private var stickerMode = false
@@ -121,6 +127,7 @@ class MainActivity : AppCompatActivity() {
                 toast("已贴入图片贴纸")
             } else {
                 photoEditorView.source.setImageBitmap(bmp)
+                fixDrawingViewLayout()
                 toast("已导入图片")
             }
         } else {
@@ -148,12 +155,14 @@ class MainActivity : AppCompatActivity() {
 
         photoEditorView = findViewById(R.id.photoEditorView)
         overlay = findViewById(R.id.selectionOverlay)
+        container = findViewById(R.id.editorContainer)
 
         photoEditor = PhotoEditor.Builder(this, photoEditorView)
             .setPinchTextScalable(true)
             .build()
 
         photoEditor.setOnPhotoEditorListener(editorListener)
+        container.objectHitTest = { x, y -> hitTestObject(x, y) }
 
         bindButtons()
         styleButtons()
@@ -202,8 +211,8 @@ class MainActivity : AppCompatActivity() {
         btnFlipV.setOnClickListener { flipSelected(false) }
         btnCopy.setOnClickListener { copySelected() }
         btnDelete.setOnClickListener { deleteSelected() }
-        btnUndo.setOnClickListener { if (photoEditor.undo()) updateUndoRedo() }
-        btnRedo.setOnClickListener { if (photoEditor.redo()) updateUndoRedo() }
+        btnUndo.setOnClickListener { undo() }
+        btnRedo.setOnClickListener { redo() }
         btnBg.setOnClickListener { showBgDialog() }
         btnAlbum.setOnClickListener { stickerMode = false; openAlbum() }
         btnShare.setOnClickListener { shareCanvas() }
@@ -217,6 +226,26 @@ class MainActivity : AppCompatActivity() {
         val blank = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         blank.eraseColor(bg)
         photoEditorView.source.setImageBitmap(blank)
+        fixDrawingViewLayout()
+    }
+
+    /**
+     * 库 DrawingView 默认按源图边界对齐（ALIGN_TOP/BOTTOM/LEFT/RIGHT），
+     * 导入非全屏图片后画布外区域画不上。这里重排为铺满整个 PhotoEditorView。
+     */
+    private fun fixDrawingViewLayout() {
+        for (i in 0 until photoEditorView.childCount) {
+            val child = photoEditorView.getChildAt(i)
+            if (child.javaClass.simpleName == "DrawingView") {
+                val lp = RelativeLayout.LayoutParams(
+                    RelativeLayout.LayoutParams.MATCH_PARENT,
+                    RelativeLayout.LayoutParams.MATCH_PARENT
+                )
+                lp.addRule(RelativeLayout.CENTER_IN_PARENT)
+                child.layoutParams = lp
+                return
+            }
+        }
     }
 
     // ===================== 工具切换 =====================
@@ -245,30 +274,35 @@ class MainActivity : AppCompatActivity() {
                 overlay.mode = SelectionOverlayView.Mode.CROP
                 overlay.onRegionSelected = { applyCrop(it) }
             }
-            else -> {
+            Tool.LINE, Tool.RECT, Tool.OVAL, Tool.ARROW -> {
+                photoEditor.setBrushDrawingMode(false)
+                overlay.mode = SelectionOverlayView.Mode.SHAPE
+                overlay.previewType = shapeTypeOf(tool)
+                overlay.onShapeDrawn = { start, end -> addShape(tool, start, end) }
+            }
+            Tool.BRUSH -> {
                 overlay.mode = SelectionOverlayView.Mode.NONE
                 applyBrushShape()
             }
         }
     }
 
-    /** 根据当前工具与颜色，向 DrawingView 配置画笔 / 形状 / 直线 */
+    /** 画笔走库 DrawingView；形状对象走自研层，不再落库共享栈 */
     private fun applyBrushShape() {
-        val color = currentColor()
         photoEditor.setBrushDrawingMode(true)
         val builder = ShapeBuilder()
-            .withShapeColor(color)
-            .withShapeSize(if (activeTool == Tool.BRUSH) BRUSH_SIZE else SHAPE_SIZE)
-        when (activeTool) {
-            Tool.BRUSH -> builder.withShapeType(ShapeType.Brush)
-            Tool.LINE -> builder.withShapeType(ShapeType.Line)
-            Tool.RECT -> builder.withShapeType(ShapeType.Rectangle)
-            Tool.OVAL -> builder.withShapeType(ShapeType.Oval)
-            Tool.ARROW -> builder.withShapeType(ShapeType.Arrow())
-            Tool.TEXT, Tool.MOSAIC, Tool.REGION_COPY, Tool.CROP ->
-                photoEditor.setBrushDrawingMode(false)
-        }
+            .withShapeColor(currentColor())
+            .withShapeSize(BRUSH_SIZE)
+            .withShapeType(ShapeType.Brush)
         photoEditor.setShape(builder)
+    }
+
+    private fun shapeTypeOf(tool: Tool): ShapeObjectView.Type = when (tool) {
+        Tool.LINE -> ShapeObjectView.Type.LINE
+        Tool.RECT -> ShapeObjectView.Type.RECT
+        Tool.OVAL -> ShapeObjectView.Type.OVAL
+        Tool.ARROW -> ShapeObjectView.Type.ARROW
+        else -> ShapeObjectView.Type.LINE
     }
 
     private fun currentColor() = palette[colorIndex]
@@ -288,6 +322,76 @@ class MainActivity : AppCompatActivity() {
         active.forEach { (tool, btn) ->
             setButtonBg(btn, tool == activeTool)
         }
+    }
+
+    // ===================== 自研形状对象层 =====================
+
+    private fun addShape(tool: Tool, start: PointF, end: PointF) {
+        val view = ShapeObjectView(
+            this,
+            shapeTypeOf(tool),
+            currentColor(),
+            SHAPE_SIZE,
+            start,
+            end
+        )
+        view.onTap = { selectShape(view) }
+        photoEditorView.addView(view)
+        shapeObjects.add(view)
+        shapeRedo.clear()
+        selectShape(view)
+        updateUndoRedo()
+    }
+
+    private fun selectShape(view: ShapeObjectView) {
+        // 清掉库内对象的选中态，避免两套选中并存
+        photoEditor.clearHelperBox()
+        shapeObjects.forEach { it.isSelectedShape = it === view }
+        selectedShape = view
+    }
+
+    private fun removeShape(view: ShapeObjectView, pushRedo: Boolean) {
+        shapeObjects.remove(view)
+        photoEditorView.removeView(view)
+        if (pushRedo) shapeRedo.addLast(view)
+        if (selectedShape === view) selectedShape = null
+        updateUndoRedo()
+    }
+
+    private fun undo() {
+        if (shapeObjects.isNotEmpty()) {
+            val view = shapeObjects.removeAt(shapeObjects.size - 1)
+            photoEditorView.removeView(view)
+            shapeRedo.addLast(view)
+            if (selectedShape === view) selectedShape = null
+        } else {
+            photoEditor.undo()
+        }
+        updateUndoRedo()
+    }
+
+    private fun redo() {
+        if (shapeRedo.isNotEmpty()) {
+            val view = shapeRedo.removeLast()
+            photoEditorView.addView(view)
+            shapeObjects.add(view)
+        } else {
+            photoEditor.redo()
+        }
+        updateUndoRedo()
+    }
+
+    /** 容器双指手势命中检测：落在已选中对象上时不拦截，把手势交给对象 */
+    private fun hitTestObject(rawX: Int, rawY: Int): Boolean {
+        selectedView()?.let { if (viewContainsPoint(it, rawX, rawY)) return true }
+        shapeObjects.forEach { if (viewContainsPoint(it, rawX, rawY)) return true }
+        return false
+    }
+
+    private fun viewContainsPoint(v: View, x: Int, y: Int): Boolean {
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        return x >= loc[0] && x <= loc[0] + v.width && y >= loc[1] && y <= loc[1] + v.height
     }
 
     // ===================== 文字标注（加粗 / 斜体 / 下划线 / 对齐 / 字号 / 字体族） =====================
@@ -488,7 +592,6 @@ class MainActivity : AppCompatActivity() {
                 swatches.forEachIndexed { j, sv ->
                     sv.background = swatchDrawable(palette[j], j == i)
                 }
-                if (activeTool != Tool.TEXT) applyBrushShape()
             }
             swatchRow.addView(v)
             swatches.add(v)
@@ -581,6 +684,7 @@ class MainActivity : AppCompatActivity() {
         val br = toBitmapRect(region) ?: run { toast("选区无效"); return }
         val cropped = Bitmap.createBitmap(bmp, br.left, br.top, br.width(), br.height())
         photoEditorView.source.setImageBitmap(cropped)
+        fixDrawingViewLayout()
         toast("已裁剪")
     }
 
@@ -643,6 +747,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun copySelected() {
+        // 自研形状对象暂不支持复制（残留限制）
+        selectedShape?.let {
+            toast("形状对象暂不支持复制")
+            return
+        }
         val sel = selectedView()
         if (sel == null) {
             toast("先点选要复制的对象")
@@ -673,12 +782,15 @@ class MainActivity : AppCompatActivity() {
             photoEditor.addImage(bmp)
             toast("已复制图片贴纸")
         } else {
-            // 画笔 / 形状画在共享画布层，库架构上不支持逐个复制
             toast("当前对象类型暂不支持复制")
         }
     }
 
     private fun deleteSelected() {
+        selectedShape?.let {
+            removeShape(it, true)
+            return
+        }
         val sel = selectedView()
         if (sel == null) {
             toast("先点选要删除的对象")
@@ -868,8 +980,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateUndoRedo() {
-        btnUndo.isEnabled = photoEditor.isUndoAvailable
-        btnRedo.isEnabled = photoEditor.isRedoAvailable
+        btnUndo.isEnabled = shapeObjects.isNotEmpty() || photoEditor.isUndoAvailable
+        btnRedo.isEnabled = shapeRedo.isNotEmpty() || photoEditor.isRedoAvailable
     }
 
     // ===================== 控件样式 =====================

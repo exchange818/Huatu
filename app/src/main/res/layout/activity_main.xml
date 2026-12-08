@@ -5,16 +5,17 @@
     android:orientation="vertical"
     android:background="#FFFFFFFF">
 
-    <HorizontalScrollView
+    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:scrollbars="none"
+        android:scrollbars="vertical"
         android:background="#FFECEFF1">
 
-        <LinearLayout
+        <GridLayout
             android:id="@+id/toolbar"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:columnCount="8"
             android:orientation="horizontal"
             android:padding="6dp">
 
@@ -27,10 +28,10 @@
             <Button android:id="@+id/btnColor" style="@style/ToolButton" android:text="颜色" />
             <Button android:id="@+id/btnSticker" style="@style/ToolButton" android:text="贴纸" />
             <Button android:id="@+id/btnMosaic" style="@style/ToolButton" android:text="马赛克" />
-            <Button android:id="@+id/btnRegionCopy" style="@style/ToolButton" android:text="选区复制" />
+            <Button android:id="@+id/btnRegionCopy" style="@style/ToolButton" android:text="选区" />
             <Button android:id="@+id/btnCrop" style="@style/ToolButton" android:text="裁剪" />
-            <Button android:id="@+id/btnFlipH" style="@style/ToolButton" android:text="水平翻转" />
-            <Button android:id="@+id/btnFlipV" style="@style/ToolButton" android:text="垂直翻转" />
+            <Button android:id="@+id/btnFlipH" style="@style/ToolButton" android:text="翻H" />
+            <Button android:id="@+id/btnFlipV" style="@style/ToolButton" android:text="翻V" />
             <Button android:id="@+id/btnCopy" style="@style/ToolButton" android:text="复制" />
             <Button android:id="@+id/btnDelete" style="@style/ToolButton" android:text="删除" />
             <Button android:id="@+id/btnUndo" style="@style/ToolButton" android:text="撤销" />
@@ -39,8 +40,8 @@
             <Button android:id="@+id/btnAlbum" style="@style/ToolButton" android:text="相册" />
             <Button android:id="@+id/btnShare" style="@style/ToolButton" android:text="分享" />
             <Button android:id="@+id/btnSave" style="@style/ToolButton" android:text="保存" />
-        </LinearLayout>
-    </HorizontalScrollView>
+        </GridLayout>
+    </ScrollView>
 
     <com.huatu.app.ZoomableContainer
         android:id="@+id/editorContainer"

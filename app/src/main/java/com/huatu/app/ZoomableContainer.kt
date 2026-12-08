@@ -6,22 +6,26 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.widget.FrameLayout
-import kotlin.math.abs
 import kotlin.math.max
 
 /**
  * 可整体平移 / 双指缩放的容器。
  *
  * PhotoEditor 库本身只对单个标注对象做缩放，并不平移、缩放源图与覆盖层；
- * 本容器把 PhotoEditorView 作为唯一子 View，用 ScaleGestureDetector + 拖动
- * 对整个子 View 做矩阵式平移与缩放，使源图与标注覆盖层同步移动。
+ * 本容器把 PhotoEditorView 作为子 View，用 ScaleGestureDetector + 拖动
+ * 对整体做矩阵式平移与缩放，使源图与标注覆盖层同步移动。
  *
- * 单指事件默认交给子 View（画笔/形状/选中对象）；双指落在空白区域时容器接管缩放与平移。
+ * 手势避让：双指落在已选中的文字 / 贴纸 / 自研形状对象上时，容器不拦截，
+ * 把双指缩放交给对象自身；只有空白区域的双指才由容器接管整图缩放。
+ * 单指事件始终不拦截，留给库内绘制与对象拖动。
  */
 class ZoomableContainer @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : FrameLayout(context, attrs) {
+
+    /** 返回屏幕坐标 (rawX, rawY) 是否命中某个可交互对象；命中则容器放弃拦截 */
+    var objectHitTest: ((rawX: Int, rawY: Int) -> Boolean)? = null
 
     private val scaleDetector = ScaleGestureDetector(context, object :
         ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -39,8 +43,9 @@ class ZoomableContainer @JvmOverloads constructor(
     private var panning = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        // 双指手势由容器接管（整体缩放/平移）；单指不拦截，留给库内绘制与选中逻辑。
-        return ev.pointerCount >= 2
+        if (ev.pointerCount < 2) return false
+        if (objectHitTest?.invoke(ev.rawX.toInt(), ev.rawY.toInt()) == true) return false
+        return true
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -99,6 +104,5 @@ class ZoomableContainer @JvmOverloads constructor(
     companion object {
         private const val MIN_SCALE = 1f
         private const val MAX_SCALE = 5f
-        private const val TAG = "ZoomableContainer"
     }
 }
